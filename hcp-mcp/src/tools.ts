@@ -956,8 +956,8 @@ export function buildServer(hcp: HcpClient): McpServer {
     {
       title: 'Add estimate option link',
       description:
-        'Attach a titled web link to an estimate option (e.g. equipment brochure, financing page or photo album). Like add_job_link, ' +
-        'Housecall Pro may only allow this for application/OAuth keys (401 "Application not found" with a company key); if so, add the link as a note instead.',
+        'Attach a titled web link to an estimate option (e.g. equipment brochure, financing page or photo album). Housecall Pro only allows this for ' +
+        'application/OAuth keys: with a company API key it returns 401 "Application not found". If so, add the link as an option note instead.',
       inputSchema: {
         estimate_id: id('Estimate'),
         option_id: id('Estimate option'),
