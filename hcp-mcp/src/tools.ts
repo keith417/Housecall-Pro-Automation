@@ -804,8 +804,8 @@ export function buildServer(hcp: HcpClient): McpServer {
       },
       annotations: WRITE,
     },
-    wrap((a) =>
-      hcp.post(
+    wrap(async (a) => {
+      const created = await hcp.post<{ id: string; options?: { id: string }[] }>(
         '/estimates',
         compact({
           customer_id: a.customer_id,
@@ -828,8 +828,38 @@ export function buildServer(hcp: HcpClient): McpServer {
             : undefined,
           estimate_fields: { job_type_id: a.job_type_id, business_unit_id: a.business_unit_id },
         }),
-      ),
-    ),
+      );
+      // POST /estimates ignores each line item's kind and taxable flag (tested: everything comes back as
+      // non-taxable labor, so a "fixed discount" is added instead of subtracted). Re-apply them with the
+      // option bulk update, which does honour them, matching the created line items by position.
+      const fixes: string[] = [];
+      for (const [i, opt] of (a.options ?? []).entries()) {
+        const wanted = opt.line_items ?? [];
+        const optionId = created.options?.[i]?.id;
+        if (!optionId || !wanted.some((li) => li.kind !== undefined || li.taxable !== undefined)) continue;
+        const path = `/estimates/${encodeURIComponent(created.id)}/options/${encodeURIComponent(optionId)}/line_items`;
+        const { line_items: have } = await hcp.get<{ line_items: { id: string; name: string; unit_price: number; unit_cost: number; quantity: number; description: string | null; kind: string; taxable: boolean }[] }>(path, { page_size: 100 });
+        if (have.length !== wanted.length || have.some((h, j) => h.name !== wanted[j].name)) {
+          fixes.push(`Option "${opt.name}": could not match line items to re-apply kind/taxable; check them with list_estimate_option_line_items.`);
+          continue;
+        }
+        await hcp.put(`${path}/bulk_update`, {
+          line_items: have.map((h, j) =>
+            compact({
+              id: h.id,
+              name: h.name,
+              description: h.description ?? undefined,
+              unit_price: h.unit_price,
+              unit_cost: h.unit_cost,
+              quantity: h.quantity,
+              kind: wanted[j].kind ?? h.kind,
+              taxable: wanted[j].taxable ?? h.taxable,
+            }),
+          ),
+        });
+      }
+      return fixes.length ? { ...created, warnings: fixes } : hcp.get(`/estimates/${encodeURIComponent(created.id)}`);
+    }),
   );
 
   server.registerTool(

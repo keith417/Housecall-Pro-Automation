@@ -46,6 +46,8 @@ If Housecall Pro adds a templates endpoint, it can be added to `src/tools.ts`.
 - `add_estimate_option_link` is refused with a company API key too (401 "Application not found"; tested). Option notes,
   attachments and `list_estimate_checklists` work with a company key (tested).
 - `bulk_update_estimate_option_line_items` has no `append` flag in the API; send every line item the option should keep.
+- Housecall Pro's create-estimate endpoint ignores line-item `kind` and `taxable` (tested); `create_estimate` re-applies them
+  with a bulk update right after creating, so discounts and taxes come out right.
 - `approve_estimate_options` may create a job if "Automatically copy an approved estimate to a new job" is on.
 - The public API has no endpoint to edit or delete an estimate, its options' names, or single estimate line items, and none for estimate tags.
 
