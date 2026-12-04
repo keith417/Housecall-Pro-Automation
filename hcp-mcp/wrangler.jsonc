@@ -13,7 +13,27 @@
     // OAuth redirects are only allowed back to these hosts (Claude).
     "ALLOWED_REDIRECT_HOSTS": "claude.ai,claude.com"
   },
-  "observability": { "enabled": true }
+  "observability": { "enabled": true },
+  // Separate connectors from the same code. Deploy each with `npm run deploy:<name>`.
+  // Each is its own Worker with its own URL and secrets; they share the OAuth KV namespace.
+  // The top-level config above (no TOOL_GROUPS) is the original all-in-one hcp-mcp connector.
+  "env": {
+    "jobs": {
+      "name": "hcp-jobs",
+      "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "380fe35eab96498d9c2a629bdd06d1e0" }],
+      "vars": { "ALLOWED_REDIRECT_HOSTS": "claude.ai,claude.com", "TOOL_GROUPS": "jobs,customers,lookups" }
+    },
+    "estimates": {
+      "name": "hcp-estimates",
+      "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "380fe35eab96498d9c2a629bdd06d1e0" }],
+      "vars": { "ALLOWED_REDIRECT_HOSTS": "claude.ai,claude.com", "TOOL_GROUPS": "estimates,customers,lookups" }
+    },
+    "pricebook": {
+      "name": "hcp-pricebook",
+      "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "380fe35eab96498d9c2a629bdd06d1e0" }],
+      "vars": { "ALLOWED_REDIRECT_HOSTS": "claude.ai,claude.com", "TOOL_GROUPS": "pricebook,lookups" }
+    }
+  }
   // Secrets (set in the Cloudflare dashboard or with `npx wrangler secret put`):
   //   HCP_API_KEY     - Housecall Pro company API key
   //   OWNER_PASSWORD  - password you type when connecting Claude (12+ characters)

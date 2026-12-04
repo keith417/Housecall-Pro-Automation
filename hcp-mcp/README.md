@@ -51,6 +51,38 @@ If Housecall Pro adds a templates endpoint, it can be added to `src/tools.ts`.
 - `approve_estimate_options` may create a job if "Automatically copy an approved estimate to a new job" is on.
 - The public API has no endpoint to edit or delete an estimate, its options' names, or single estimate line items, and none for estimate tags.
 
+## Separate connectors
+
+The same code can run as three independent connectors, so Claude only switches on what a task needs.
+Each is its own Worker with its own URL, set up from the `env` section of `wrangler.jsonc`. The
+`TOOL_GROUPS` var picks the tools (groups are defined in `src/groups.ts`).
+
+| Connector | Worker | `TOOL_GROUPS` | Tools |
+| --- | --- | --- | --- |
+| HCP Jobs | `hcp-jobs` | `jobs,customers,lookups` | 45 |
+| HCP Estimates | `hcp-estimates` | `estimates,customers,lookups` | 31 |
+| HCP Price book | `hcp-pricebook` | `pricebook,lookups` | 14 |
+
+- `customers` (6 tools) is in both Jobs and Estimates.
+- `lookups` (11 read-only tools: price forms, price book services, job types, tags, lead sources, employees,
+  booking windows, schedule settings, company, `hcp_get`) is in all three.
+- `pricebook` holds the setup changes: `create_job_type`, `rename_job_type`, `create_tag`.
+- The top-level config (no `TOOL_GROUPS`) is still the all-in-one `hcp-mcp` connector with all 62 tools.
+- All three share the `OAUTH_KV` namespace and the Housecall Pro API key (and so its rate limit).
+
+A new tool must be added to a group in `src/groups.ts`, or the server refuses to start.
+
+Deploy and set secrets on each one (secrets are per Worker):
+
+```sh
+npm run deploy:jobs        # also deploy:estimates, deploy:pricebook, or deploy:all
+npx wrangler secret put HCP_API_KEY --env jobs
+npx wrangler secret put OWNER_PASSWORD --env jobs
+```
+
+Then add each URL in Claude as its own custom connector, for example
+`https://hcp-jobs.<your-subdomain>.workers.dev/mcp` named `HCP Jobs`.
+
 ## Secrets
 
 Set these on the Worker (Cloudflare dashboard → Workers & Pages → `hcp-mcp` → Settings → Variables and Secrets → Add → type **Secret**):

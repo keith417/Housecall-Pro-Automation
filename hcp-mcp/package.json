@@ -5,6 +5,10 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
+    "deploy:jobs": "wrangler deploy --env jobs",
+    "deploy:estimates": "wrangler deploy --env estimates",
+    "deploy:pricebook": "wrangler deploy --env pricebook",
+    "deploy:all": "npm run deploy:jobs && npm run deploy:estimates && npm run deploy:pricebook",
     "typecheck": "tsc --noEmit"
   },
   "author": "",
