@@ -739,6 +739,8 @@ export function buildServer(hcp: HcpClient): McpServer {
         customer_id: z.string().optional(),
         scheduled_start_min: z.string().optional().describe(TIME_HELP),
         scheduled_start_max: z.string().optional().describe(TIME_HELP),
+        scheduled_end_min: z.string().optional().describe(`Estimates ending at/after this time. ${TIME_HELP}`),
+        scheduled_end_max: z.string().optional().describe(`Estimates ending at/before this time. ${TIME_HELP}`),
         employee_ids: z.array(z.string()).optional(),
         work_status: z
           .array(z.enum(['unscheduled', 'scheduled', 'in_progress', 'completed', 'canceled']))
@@ -747,6 +749,7 @@ export function buildServer(hcp: HcpClient): McpServer {
         page_size: pageSize,
         sort_by: z.enum(['created_at', 'updated_at', 'id']).optional(),
         sort_direction: sortDirection,
+        expand: z.array(z.enum(['attachments'])).optional().describe('Include attachments on each estimate'),
       },
       annotations: READ,
     },
@@ -757,11 +760,12 @@ export function buildServer(hcp: HcpClient): McpServer {
     'get_estimate',
     {
       title: 'Get estimate',
-      description: 'Get one estimate by ID, including its options (each option has its own ID, schedule and approval status).',
+      description:
+        'Get one estimate by ID, including its options (each option has its own ID, schedule, approval status, notes and attachments).',
       inputSchema: { estimate_id: id('Estimate') },
       annotations: READ,
     },
-    wrap(({ estimate_id }) => hcp.get(`/estimates/${encodeURIComponent(estimate_id)}`)),
+    wrap(({ estimate_id }) => hcp.get(`/estimates/${encodeURIComponent(estimate_id)}`, { expand: ['attachments'] })),
   );
 
   server.registerTool(
@@ -896,6 +900,132 @@ export function buildServer(hcp: HcpClient): McpServer {
     wrap(({ estimate_id, option_id, ...q }) =>
       hcp.get(`/estimates/${encodeURIComponent(estimate_id)}/options/${encodeURIComponent(option_id)}/line_items`, q),
     ),
+  );
+
+  const optionPath = (estimate_id: string, option_id: string) =>
+    `/estimates/${encodeURIComponent(estimate_id)}/options/${encodeURIComponent(option_id)}`;
+
+  server.registerTool(
+    'bulk_update_estimate_option_line_items',
+    {
+      title: 'Add / update estimate option line items',
+      description:
+        "Add or change line items on one estimate option in a single call (option IDs are in get_estimate). Items with an id update that " +
+        'line item; items without an id are added. Unlike the job version, the API has no append flag: to be safe, include every line item ' +
+        'the option should keep (with its id, from list_estimate_option_line_items) and check the result. Prices are in cents.',
+      inputSchema: {
+        estimate_id: id('Estimate'),
+        option_id: id('Estimate option'),
+        line_items: z
+          .array(z.object({ id: z.string().optional().describe('Existing line item ID to update; omit to add a new one'), ...jobLineItemFields }))
+          .min(1),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+    },
+    wrap(({ estimate_id, option_id, line_items }) =>
+      hcp.put(`${optionPath(estimate_id, option_id)}/line_items/bulk_update`, { line_items: compact(line_items) }),
+    ),
+  );
+
+  server.registerTool(
+    'add_estimate_option_note',
+    {
+      title: 'Add estimate option note',
+      description: 'Add a private note to one estimate option (option IDs are in get_estimate).',
+      inputSchema: { estimate_id: id('Estimate'), option_id: id('Estimate option'), content: z.string().min(1) },
+      annotations: WRITE,
+    },
+    wrap(({ estimate_id, option_id, content }) => hcp.post(`${optionPath(estimate_id, option_id)}/notes`, { content })),
+  );
+
+  server.registerTool(
+    'delete_estimate_option_note',
+    {
+      title: 'Delete estimate option note',
+      description: 'Delete one note from an estimate option (note IDs are on the option in get_estimate).',
+      inputSchema: { estimate_id: id('Estimate'), option_id: id('Estimate option'), note_id: id('Note') },
+      annotations: DELETE,
+    },
+    wrap(({ estimate_id, option_id, note_id }) =>
+      hcp.delete(`${optionPath(estimate_id, option_id)}/notes/${encodeURIComponent(note_id)}`),
+    ),
+  );
+
+  server.registerTool(
+    'add_estimate_option_link',
+    {
+      title: 'Add estimate option link',
+      description:
+        'Attach a titled web link to an estimate option (e.g. equipment brochure, financing page or photo album). Like add_job_link, ' +
+        'Housecall Pro may only allow this for application/OAuth keys (401 "Application not found" with a company key); if so, add the link as a note instead.',
+      inputSchema: {
+        estimate_id: id('Estimate'),
+        option_id: id('Estimate option'),
+        title: z.string().min(1),
+        url: z.string().url().describe('https:// URL'),
+      },
+      annotations: WRITE,
+    },
+    wrap(({ estimate_id, option_id, title, url }) => hcp.post(`${optionPath(estimate_id, option_id)}/links`, { title, url })),
+  );
+
+  server.registerTool(
+    'add_estimate_option_attachment',
+    {
+      title: 'Add estimate option attachment',
+      description:
+        'Upload a file (photo, PDF, spec sheet, etc.) to an estimate option. Give the file either as base64 content or as a public https URL to download. Max 20 MB.',
+      inputSchema: {
+        estimate_id: id('Estimate'),
+        option_id: id('Estimate option'),
+        filename: z.string().min(1).describe('File name with extension, e.g. "proposal.pdf"'),
+        content_base64: z.string().optional().describe('File content, base64-encoded'),
+        source_url: z.string().url().optional().describe('Public https URL to download the file from, instead of content_base64'),
+        content_type: z.string().optional().describe('MIME type, e.g. application/pdf; guessed from the file if omitted'),
+      },
+      annotations: WRITE,
+    },
+    wrap(async ({ estimate_id, option_id, filename, content_base64, source_url, content_type }) => {
+      const blob = await loadFile({ content_base64, source_url, content_type });
+      const form = new FormData();
+      form.append('file', blob, filename);
+      return hcp.post(`${optionPath(estimate_id, option_id)}/attachments`, form);
+    }),
+  );
+
+  server.registerTool(
+    'approve_estimate_options',
+    {
+      title: 'Approve estimate options',
+      description:
+        'Mark one or more estimate options as approved by the pro (option IDs from get_estimate). If the company has "Automatically copy an ' +
+        'approved estimate to a new job" turned on, the approved options are copied into a single new job. Confirm with the user first.',
+      inputSchema: { option_ids: z.array(z.string()).min(1) },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+    },
+    wrap(({ option_ids }) => hcp.post('/estimates/options/approve', { option_ids })),
+  );
+
+  server.registerTool(
+    'decline_estimate_options',
+    {
+      title: 'Decline estimate options',
+      description: 'Mark one or more estimate options as declined by the pro (option IDs from get_estimate). Confirm with the user first.',
+      inputSchema: { option_ids: z.array(z.string()).min(1) },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+    },
+    wrap(({ option_ids }) => hcp.post('/estimates/options/decline', { option_ids })),
+  );
+
+  server.registerTool(
+    'list_estimate_checklists',
+    {
+      title: 'List estimate checklists',
+      description: 'List the checklists on one or more estimates.',
+      inputSchema: { estimate_ids: z.array(z.string()).min(1), page, per_page: pageSize },
+      annotations: READ,
+    },
+    wrap(({ estimate_ids, ...q }) => hcp.get('/checklists', { ...q, estimate_uuids: estimate_ids })),
   );
 
   // ===== Templates / reference data =====

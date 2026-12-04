@@ -14,7 +14,9 @@ you sign in on this server's own page with an owner password that only you know.
 | Job line items & materials | `list_job_line_items`, `add_job_line_item`, `update_job_line_item`, `delete_job_line_item`, `bulk_update_job_line_items`, `list_job_input_materials`, `bulk_update_job_input_materials` |
 | Job notes, tags, files | `add_job_note`, `delete_job_note`, `add_job_tag`, `remove_job_tag`, `create_tag`, `add_job_link`, `add_job_attachment`, `list_job_checklists` |
 | Job invoices | `list_job_invoices` |
-| Estimates | `list_estimates`, `get_estimate`, `create_estimate`, `add_estimate_option`, `schedule_estimate`, `list_estimate_option_line_items` |
+| Estimates | `list_estimates`, `get_estimate`, `create_estimate`, `add_estimate_option`, `schedule_estimate`, `approve_estimate_options`, `decline_estimate_options` |
+| Estimate line items | `list_estimate_option_line_items`, `bulk_update_estimate_option_line_items` |
+| Estimate notes, files | `add_estimate_option_note`, `delete_estimate_option_note`, `add_estimate_option_link`, `add_estimate_option_attachment`, `list_estimate_checklists` |
 | Templates & reference | `list_price_forms`, `get_price_form`, `list_price_book_services`, `list_job_types`, `create_job_type`, `rename_job_type`, `list_employees`, `get_booking_windows`, `get_schedule_settings`, `list_lead_sources`, `list_tags`, `get_company` |
 | Other | `hcp_get` (read-only GET of any other public API path) |
 
@@ -40,6 +42,10 @@ If Housecall Pro adds a templates endpoint, it can be added to `src/tools.ts`.
 - `add_job_link` is refused with a company API key (401 "Application not found"; tested). `lock_job` and
   `lock_jobs_in_range` are documented as application/OAuth-key only too. `list_job_checklists` works with a company key.
 - `add_job_attachment` takes base64 content or a public https URL (max 20 MB).
+- Estimate notes, links, attachments and line items live on an **option**, not the estimate; option IDs come from `get_estimate`.
+- `bulk_update_estimate_option_line_items` has no `append` flag in the API; send every line item the option should keep.
+- `approve_estimate_options` may create a job if "Automatically copy an approved estimate to a new job" is on.
+- The public API has no endpoint to edit or delete an estimate, its options' names, or single estimate line items, and none for estimate tags.
 
 ## Secrets
 
