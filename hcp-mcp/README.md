@@ -9,9 +9,15 @@ you sign in on this server's own page with an owner password that only you know.
 | Area | Tools |
 | --- | --- |
 | Customers | `search_customers`, `get_customer`, `create_customer`, `update_customer`, `list_customer_addresses`, `add_customer_address` |
-| Jobs | `list_jobs`, `get_job`, `create_job`, `schedule_job`, `unschedule_job`, `dispatch_job`, `list_job_appointments`, `create_job_appointment`, `update_job_appointment`, `list_job_line_items`, `add_job_line_item`, `add_job_note` |
-| Estimates | `list_estimates`, `get_estimate`, `create_estimate`, `add_estimate_option`, `schedule_estimate`, `list_estimate_option_line_items` |
-| Templates & reference | `list_price_forms`, `get_price_form`, `list_price_book_services`, `list_job_types`, `list_employees`, `get_booking_windows`, `get_schedule_settings`, `list_lead_sources`, `list_tags`, `get_company` |
+| Jobs | `list_jobs`, `get_job`, `create_job`, `schedule_job`, `unschedule_job`, `dispatch_job`, `lock_job`, `lock_jobs_in_range`, `convert_lead` |
+| Job appointments | `list_job_appointments`, `create_job_appointment`, `update_job_appointment`, `delete_job_appointment` |
+| Job line items & materials | `list_job_line_items`, `add_job_line_item`, `update_job_line_item`, `delete_job_line_item`, `bulk_update_job_line_items`, `list_job_input_materials`, `bulk_update_job_input_materials` |
+| Job notes, tags, files | `add_job_note`, `delete_job_note`, `add_job_tag`, `remove_job_tag`, `create_tag`, `add_job_link`, `add_job_attachment`, `list_job_checklists` |
+| Job invoices | `list_job_invoices` |
+| Estimates | `list_estimates`, `get_estimate`, `create_estimate`, `add_estimate_option`, `schedule_estimate`, `approve_estimate_options`, `decline_estimate_options` |
+| Estimate line items | `list_estimate_option_line_items`, `bulk_update_estimate_option_line_items` |
+| Estimate notes, files | `add_estimate_option_note`, `delete_estimate_option_note`, `add_estimate_option_link`, `add_estimate_option_attachment`, `list_estimate_checklists` |
+| Templates & reference | `list_price_forms`, `get_price_form`, `list_price_book_services`, `list_job_types`, `create_job_type`, `rename_job_type`, `list_employees`, `get_booking_windows`, `get_schedule_settings`, `list_lead_sources`, `list_tags`, `get_company` |
 | Other | `hcp_get` (read-only GET of any other public API path) |
 
 ### About templates
@@ -31,6 +37,19 @@ If Housecall Pro adds a templates endpoint, it can be added to `src/tools.ts`.
 - Give times with a UTC offset (`2026-12-08T09:00:00-05:00`); a time without one is treated as UTC.
 - Estimates are scheduled **per option** (`schedule_estimate` takes an `option_id` from `get_estimate`).
 - Jobs with several appointments are rescheduled with `update_job_appointment`, not `schedule_job`.
+- `bulk_update_job_line_items` **removes** line items not in the list unless `append` is true.
+- The public API has no endpoint to edit a job's description/fields after creation or to delete a job.
+- `add_job_link` is refused with a company API key (401 "Application not found"; tested). `lock_job` and
+  `lock_jobs_in_range` are documented as application/OAuth-key only too. `list_job_checklists` works with a company key.
+- `add_job_attachment` takes base64 content or a public https URL (max 20 MB).
+- Estimate notes, links, attachments and line items live on an **option**, not the estimate; option IDs come from `get_estimate`.
+- `add_estimate_option_link` is refused with a company API key too (401 "Application not found"; tested). Option notes,
+  attachments and `list_estimate_checklists` work with a company key (tested).
+- `bulk_update_estimate_option_line_items` has no `append` flag in the API; send every line item the option should keep.
+- Housecall Pro's create-estimate endpoint ignores line-item `kind` and `taxable` (tested); `create_estimate` re-applies them
+  with a bulk update right after creating, so discounts and taxes come out right.
+- `approve_estimate_options` may create a job if "Automatically copy an approved estimate to a new job" is on.
+- The public API has no endpoint to edit or delete an estimate, its options' names, or single estimate line items, and none for estimate tags.
 
 ## Secrets
 

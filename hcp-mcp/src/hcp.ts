@@ -39,8 +39,10 @@ export class HcpClient {
       Authorization: `Token ${this.apiKey}`,
       Accept: 'application/json',
     };
-    let body: string | undefined;
-    if (opts.body !== undefined) {
+    let body: string | FormData | undefined;
+    if (opts.body instanceof FormData) {
+      body = opts.body; // fetch sets the multipart Content-Type with its boundary
+    } else if (opts.body !== undefined) {
       headers['Content-Type'] = 'application/json';
       body = JSON.stringify(opts.body);
     }
