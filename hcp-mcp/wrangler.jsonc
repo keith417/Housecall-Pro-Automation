@@ -1,0 +1,20 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "hcp-mcp",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "workers_dev": true,
+  "kv_namespaces": [
+    // Created with: npx wrangler kv namespace create OAUTH_KV
+    { "binding": "OAUTH_KV", "id": "REPLACE_WITH_KV_NAMESPACE_ID" }
+  ],
+  "vars": {
+    // OAuth redirects are only allowed back to these hosts (Claude).
+    "ALLOWED_REDIRECT_HOSTS": "claude.ai,claude.com"
+  },
+  "observability": { "enabled": true }
+  // Secrets (set in the Cloudflare dashboard or with `npx wrangler secret put`):
+  //   HCP_API_KEY     - Housecall Pro company API key
+  //   OWNER_PASSWORD  - password you type when connecting Claude (12+ characters)
+}
