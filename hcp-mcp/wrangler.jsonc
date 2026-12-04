@@ -7,7 +7,7 @@
   "workers_dev": true,
   "kv_namespaces": [
     // Created with: npx wrangler kv namespace create OAUTH_KV
-    { "binding": "OAUTH_KV", "id": "REPLACE_WITH_KV_NAMESPACE_ID" }
+    { "binding": "OAUTH_KV", "id": "380fe35eab96498d9c2a629bdd06d1e0" }
   ],
   "vars": {
     // OAuth redirects are only allowed back to these hosts (Claude).
