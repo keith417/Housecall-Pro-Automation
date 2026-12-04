@@ -9,9 +9,13 @@ you sign in on this server's own page with an owner password that only you know.
 | Area | Tools |
 | --- | --- |
 | Customers | `search_customers`, `get_customer`, `create_customer`, `update_customer`, `list_customer_addresses`, `add_customer_address` |
-| Jobs | `list_jobs`, `get_job`, `create_job`, `schedule_job`, `unschedule_job`, `dispatch_job`, `list_job_appointments`, `create_job_appointment`, `update_job_appointment`, `list_job_line_items`, `add_job_line_item`, `add_job_note` |
+| Jobs | `list_jobs`, `get_job`, `create_job`, `schedule_job`, `unschedule_job`, `dispatch_job`, `lock_job`, `lock_jobs_in_range`, `convert_lead` |
+| Job appointments | `list_job_appointments`, `create_job_appointment`, `update_job_appointment`, `delete_job_appointment` |
+| Job line items & materials | `list_job_line_items`, `add_job_line_item`, `update_job_line_item`, `delete_job_line_item`, `bulk_update_job_line_items`, `list_job_input_materials`, `bulk_update_job_input_materials` |
+| Job notes, tags, files | `add_job_note`, `delete_job_note`, `add_job_tag`, `remove_job_tag`, `create_tag`, `add_job_link`, `add_job_attachment`, `list_job_checklists` |
+| Job invoices | `list_job_invoices` |
 | Estimates | `list_estimates`, `get_estimate`, `create_estimate`, `add_estimate_option`, `schedule_estimate`, `list_estimate_option_line_items` |
-| Templates & reference | `list_price_forms`, `get_price_form`, `list_price_book_services`, `list_job_types`, `list_employees`, `get_booking_windows`, `get_schedule_settings`, `list_lead_sources`, `list_tags`, `get_company` |
+| Templates & reference | `list_price_forms`, `get_price_form`, `list_price_book_services`, `list_job_types`, `create_job_type`, `rename_job_type`, `list_employees`, `get_booking_windows`, `get_schedule_settings`, `list_lead_sources`, `list_tags`, `get_company` |
 | Other | `hcp_get` (read-only GET of any other public API path) |
 
 ### About templates
@@ -31,6 +35,11 @@ If Housecall Pro adds a templates endpoint, it can be added to `src/tools.ts`.
 - Give times with a UTC offset (`2026-12-08T09:00:00-05:00`); a time without one is treated as UTC.
 - Estimates are scheduled **per option** (`schedule_estimate` takes an `option_id` from `get_estimate`).
 - Jobs with several appointments are rescheduled with `update_job_appointment`, not `schedule_job`.
+- `bulk_update_job_line_items` **removes** line items not in the list unless `append` is true.
+- The public API has no endpoint to edit a job's description/fields after creation or to delete a job.
+- `lock_job`, `lock_jobs_in_range` and `list_job_checklists` are documented for application/OAuth keys; with a
+  company API key Housecall Pro may refuse them.
+- `add_job_attachment` takes base64 content or a public https URL (max 20 MB).
 
 ## Secrets
 

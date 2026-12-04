@@ -51,6 +51,18 @@ const lineItemInput = z.object({
   pricing_form: priceFormInput.optional(),
 });
 
+const jobLineItemFields = {
+  name: z.string(),
+  description: z.string().optional(),
+  unit_price: z.number().optional().describe('Price per unit in CENTS'),
+  unit_cost: z.number().optional().describe('Cost per unit in CENTS'),
+  quantity: z.number().optional(),
+  kind: z.enum(['materials', 'labor', 'fixed gratuity', 'fixed discount', 'percent discount']).optional(),
+  taxable: z.boolean().optional(),
+  service_item_id: z.string().optional().describe('Price book service/material ID this line is based on'),
+  service_item_type: z.enum(['market_place', 'organizational', 'pricebook_material']).optional(),
+};
+
 const scheduleFields = {
   start_time: z.string().describe(`Start. ${TIME_HELP}`),
   end_time: z.string().optional().describe(`End. ${TIME_HELP}`),
@@ -89,7 +101,29 @@ function wrap<A>(fn: Handler<A>) {
 
 const READ = { readOnlyHint: true, openWorldHint: true } as const;
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: true } as const;
+const DELETE = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true } as const;
 const UPDATE = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true } as const;
+
+const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
+
+/** Turn tool input (base64 or a public https URL) into a Blob for a multipart upload. */
+async function loadFile(f: { content_base64?: string; source_url?: string; content_type?: string }): Promise<Blob> {
+  if (!!f.content_base64 === !!f.source_url) throw new Error('Give exactly one of content_base64 or source_url.');
+  if (f.content_base64) {
+    const bin = atob(f.content_base64.replace(/^data:[^,]*,/, '').replace(/\s/g, ''));
+    if (bin.length > MAX_UPLOAD_BYTES) throw new Error('File is larger than 20 MB.');
+    const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+    return new Blob([bytes], { type: f.content_type ?? 'application/octet-stream' });
+  }
+  const url = new URL(f.source_url!);
+  if (url.protocol !== 'https:') throw new Error('source_url must be https.');
+  const res = await fetch(url.toString(), { redirect: 'follow' });
+  if (!res.ok) throw new Error(`Downloading source_url failed: HTTP ${res.status}`);
+  if (Number(res.headers.get('content-length') ?? 0) > MAX_UPLOAD_BYTES) throw new Error('File is larger than 20 MB.');
+  const buf = await res.arrayBuffer();
+  if (buf.byteLength > MAX_UPLOAD_BYTES) throw new Error('File is larger than 20 MB.');
+  return new Blob([buf], { type: f.content_type ?? res.headers.get('content-type') ?? 'application/octet-stream' });
+}
 
 // ---------- server ----------
 
@@ -104,7 +138,8 @@ export function buildServer(hcp: HcpClient): McpServer {
         'Housecall Pro "templates" are exposed through the price book: use list_price_forms / get_price_form and ' +
         'list_price_book_services, then pass a price form as a line item `pricing_form`, and list_job_types for job type IDs. ' +
         'Before scheduling, list_employees gives employee IDs and get_booking_windows shows open slots. ' +
-        'Always include a UTC offset on times. Confirm with the user before creating, scheduling or changing records.',
+        'To change several job line items at once use bulk_update_job_line_items (set append=true to keep the others). ' +
+        'Always include a UTC offset on times. Confirm with the user before creating, scheduling, changing, deleting or locking records.',
     },
   );
 
@@ -227,6 +262,8 @@ export function buildServer(hcp: HcpClient): McpServer {
         customer_id: z.string().optional(),
         scheduled_start_min: z.string().optional().describe(`Jobs starting at/after this time. ${TIME_HELP}`),
         scheduled_start_max: z.string().optional().describe(`Jobs starting at/before this time. ${TIME_HELP}`),
+        scheduled_end_min: z.string().optional().describe(`Jobs ending at/after this time. ${TIME_HELP}`),
+        scheduled_end_max: z.string().optional().describe(`Jobs ending at/before this time. ${TIME_HELP}`),
         employee_ids: z.array(z.string()).optional(),
         work_status: z
           .array(z.enum(['unscheduled', 'scheduled', 'in_progress', 'completed', 'canceled']))
@@ -235,6 +272,10 @@ export function buildServer(hcp: HcpClient): McpServer {
         page_size: pageSize,
         sort_by: z.enum(['created_at', 'updated_at', 'invoice_number', 'id', 'description', 'work_status']).optional(),
         sort_direction: sortDirection,
+        expand: z
+          .array(z.enum(['attachments', 'appointments']))
+          .optional()
+          .describe('Include attachments and/or appointments on each job'),
       },
       annotations: READ,
     },
@@ -245,11 +286,12 @@ export function buildServer(hcp: HcpClient): McpServer {
     'get_job',
     {
       title: 'Get job',
-      description: 'Get one job by ID, including schedule, assigned employees, line items summary and appointments.',
+      description:
+        'Get one job by ID, including schedule, assigned employees, notes, tags, totals, appointments and attachments.',
       inputSchema: { job_id: id('Job') },
       annotations: READ,
     },
-    wrap(({ job_id }) => hcp.get(`/jobs/${encodeURIComponent(job_id)}`, { expand: ['appointments'] })),
+    wrap(({ job_id }) => hcp.get(`/jobs/${encodeURIComponent(job_id)}`, { expand: ['appointments', 'attachments'] })),
   );
 
   server.registerTool(
@@ -422,19 +464,8 @@ export function buildServer(hcp: HcpClient): McpServer {
     'add_job_line_item',
     {
       title: 'Add job line item',
-      description: 'Add one line item to an existing job. Prices are in cents.',
-      inputSchema: {
-        job_id: id('Job'),
-        name: z.string(),
-        description: z.string().optional(),
-        unit_price: z.number().optional().describe('Price per unit in CENTS'),
-        unit_cost: z.number().optional().describe('Cost per unit in CENTS'),
-        quantity: z.number().optional(),
-        kind: z.enum(['materials', 'labor', 'fixed gratuity', 'fixed discount', 'percent discount']).optional(),
-        taxable: z.boolean().optional(),
-        service_item_id: z.string().optional().describe('Price book service/material ID this line is based on'),
-        service_item_type: z.enum(['market_place', 'organizational', 'pricebook_material']).optional(),
-      },
+      description: 'Add one line item to an existing job. Prices are in cents. To add several, use bulk_update_job_line_items with append=true.',
+      inputSchema: { job_id: id('Job'), ...jobLineItemFields },
       annotations: WRITE,
     },
     wrap(({ job_id, ...li }) => hcp.post(`/jobs/${encodeURIComponent(job_id)}/line_items`, compact(li))),
@@ -449,6 +480,250 @@ export function buildServer(hcp: HcpClient): McpServer {
       annotations: WRITE,
     },
     wrap(({ job_id, content }) => hcp.post(`/jobs/${encodeURIComponent(job_id)}/notes`, { content })),
+  );
+
+  server.registerTool(
+    'delete_job_appointment',
+    {
+      title: 'Delete job appointment',
+      description: 'Delete one appointment (visit) from a multi-appointment job.',
+      inputSchema: { job_id: id('Job'), appointment_id: id('Appointment') },
+      annotations: DELETE,
+    },
+    wrap(({ job_id, appointment_id }) =>
+      hcp.delete(`/jobs/${encodeURIComponent(job_id)}/appointments/${encodeURIComponent(appointment_id)}`),
+    ),
+  );
+
+  server.registerTool(
+    'update_job_line_item',
+    {
+      title: 'Update job line item',
+      description:
+        'Replace one line item on a job (get its ID from list_job_line_items). Send the full line item: name is required and omitted fields may be cleared. Prices are in cents.',
+      inputSchema: { job_id: id('Job'), line_item_id: id('Line item'), ...jobLineItemFields },
+      annotations: UPDATE,
+    },
+    wrap(({ job_id, line_item_id, ...li }) =>
+      hcp.put(`/jobs/${encodeURIComponent(job_id)}/line_items/${encodeURIComponent(line_item_id)}`, compact(li)),
+    ),
+  );
+
+  server.registerTool(
+    'delete_job_line_item',
+    {
+      title: 'Delete job line item',
+      description: 'Delete one line item from a job.',
+      inputSchema: { job_id: id('Job'), line_item_id: id('Line item') },
+      annotations: DELETE,
+    },
+    wrap(({ job_id, line_item_id }) =>
+      hcp.delete(`/jobs/${encodeURIComponent(job_id)}/line_items/${encodeURIComponent(line_item_id)}`),
+    ),
+  );
+
+  server.registerTool(
+    'bulk_update_job_line_items',
+    {
+      title: 'Bulk update job line items',
+      description:
+        "Add, change or replace many of a job's line items in one call (preferred over repeated add_job_line_item, which is rate limited). " +
+        'Items with an id update that line item; items without an id are added. With append=false (the default) line items NOT in the list are REMOVED from the job; ' +
+        'set append=true to keep them. Prices are in cents.',
+      inputSchema: {
+        job_id: id('Job'),
+        line_items: z
+          .array(z.object({ id: z.string().optional().describe('Existing line item ID to update; omit to add a new one'), ...jobLineItemFields }))
+          .min(1),
+        append: z
+          .boolean()
+          .optional()
+          .describe('true: keep existing line items not in the list. false (default): remove them.'),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+    },
+    wrap(({ job_id, line_items, append }) =>
+      hcp.put(
+        `/jobs/${encodeURIComponent(job_id)}/line_items/bulk_update`,
+        compact({ line_items, append_line_items: append ?? false }),
+      ),
+    ),
+  );
+
+  server.registerTool(
+    'list_job_input_materials',
+    {
+      title: 'List job input materials',
+      description: 'List the materials recorded as used on a job (job costing), separate from billed line items.',
+      inputSchema: { job_id: id('Job') },
+      annotations: READ,
+    },
+    wrap(({ job_id }) => hcp.get(`/jobs/${encodeURIComponent(job_id)}/job_input_materials`)),
+  );
+
+  server.registerTool(
+    'bulk_update_job_input_materials',
+    {
+      title: 'Add / update job input materials',
+      description:
+        'Record materials used on a job for job costing. Entries with a uuid update that material; entries without one are added. Costs are in cents.',
+      inputSchema: {
+        job_id: id('Job'),
+        materials: z
+          .array(
+            z.object({
+              uuid: z.string().optional().describe('Existing input material ID to update; omit to add'),
+              name: z.string(),
+              description: z.string().optional(),
+              part_number: z.string().optional(),
+              unit_cost: z.number().int().optional().describe('Cost per unit in CENTS'),
+              quantity: z.number().optional(),
+            }),
+          )
+          .min(1),
+      },
+      annotations: UPDATE,
+    },
+    wrap(({ job_id, materials }) =>
+      hcp.put(`/jobs/${encodeURIComponent(job_id)}/job_input_materials/bulk_update`, {
+        job_input_materials: compact(materials),
+      }),
+    ),
+  );
+
+  server.registerTool(
+    'delete_job_note',
+    {
+      title: 'Delete job note',
+      description: 'Delete one note from a job (note IDs are in get_job).',
+      inputSchema: { job_id: id('Job'), note_id: id('Note') },
+      annotations: DELETE,
+    },
+    wrap(({ job_id, note_id }) => hcp.delete(`/jobs/${encodeURIComponent(job_id)}/notes/${encodeURIComponent(note_id)}`)),
+  );
+
+  server.registerTool(
+    'add_job_tag',
+    {
+      title: 'Add job tag',
+      description: 'Add an existing company tag to a job (tag IDs from list_tags; create one with create_tag).',
+      inputSchema: { job_id: id('Job'), tag_id: id('Tag') },
+      annotations: WRITE,
+    },
+    wrap(({ job_id, tag_id }) => hcp.post(`/jobs/${encodeURIComponent(job_id)}/tags`, { tag_id })),
+  );
+
+  server.registerTool(
+    'remove_job_tag',
+    {
+      title: 'Remove job tag',
+      description: 'Remove a tag from a job.',
+      inputSchema: { job_id: id('Job'), tag_id: id('Tag') },
+      annotations: DELETE,
+    },
+    wrap(({ job_id, tag_id }) => hcp.delete(`/jobs/${encodeURIComponent(job_id)}/tags/${encodeURIComponent(tag_id)}`)),
+  );
+
+  server.registerTool(
+    'add_job_link',
+    {
+      title: 'Add job link',
+      description: 'Attach a titled web link to a job (e.g. a photo album, permit, warranty registration or equipment manual).',
+      inputSchema: {
+        job_id: id('Job'),
+        title: z.string().min(1),
+        url: z.string().url().describe('https:// URL'),
+      },
+      annotations: WRITE,
+    },
+    wrap(({ job_id, title, url }) => hcp.post(`/jobs/${encodeURIComponent(job_id)}/links`, { title, url })),
+  );
+
+  server.registerTool(
+    'add_job_attachment',
+    {
+      title: 'Add job attachment',
+      description:
+        'Upload a file (photo, PDF, etc.) to a job. Give the file either as base64 content or as a public https URL to download. Max 20 MB.',
+      inputSchema: {
+        job_id: id('Job'),
+        filename: z.string().min(1).describe('File name with extension, e.g. "nameplate.jpg"'),
+        content_base64: z.string().optional().describe('File content, base64-encoded'),
+        source_url: z.string().url().optional().describe('Public https URL to download the file from, instead of content_base64'),
+        content_type: z.string().optional().describe('MIME type, e.g. image/jpeg; guessed from the file if omitted'),
+      },
+      annotations: WRITE,
+    },
+    wrap(async ({ job_id, filename, content_base64, source_url, content_type }) => {
+      const blob = await loadFile({ content_base64, source_url, content_type });
+      const form = new FormData();
+      form.append('file', blob, filename);
+      return hcp.post(`/jobs/${encodeURIComponent(job_id)}/attachments`, form);
+    }),
+  );
+
+  server.registerTool(
+    'list_job_invoices',
+    {
+      title: 'List job invoices',
+      description: 'List the invoices for a job (amounts, status, due date, payments).',
+      inputSchema: { job_id: id('Job') },
+      annotations: READ,
+    },
+    wrap(({ job_id }) => hcp.get(`/jobs/${encodeURIComponent(job_id)}/invoices`)),
+  );
+
+  server.registerTool(
+    'list_job_checklists',
+    {
+      title: 'List job checklists',
+      description:
+        'List the checklists on one or more jobs. Note: Housecall Pro documents this endpoint for application/OAuth keys; a company API key may be refused.',
+      inputSchema: { job_ids: z.array(z.string()).min(1), page, per_page: pageSize },
+      annotations: READ,
+    },
+    wrap(({ job_ids, ...q }) => hcp.get('/checklists', { ...q, job_uuids: job_ids })),
+  );
+
+  server.registerTool(
+    'lock_job',
+    {
+      title: 'Lock job',
+      description:
+        'Lock a job so it can no longer be edited in Housecall Pro (e.g. after it is closed out). Not reversible through the API. ' +
+        'Housecall Pro documents this endpoint for application/OAuth keys; a company API key may be refused.',
+      inputSchema: { job_id: id('Job') },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+    },
+    wrap(({ job_id }) => hcp.post(`/jobs/${encodeURIComponent(job_id)}/lock`)),
+  );
+
+  server.registerTool(
+    'lock_jobs_in_range',
+    {
+      title: 'Lock jobs by date range',
+      description:
+        'Lock every job whose scheduled start OR completion time falls in the range and whose status is one of `statuses` (e.g. month-end close). ' +
+        'Not reversible through the API; confirm the range and statuses with the user first. Housecall Pro documents this endpoint for application/OAuth keys.',
+      inputSchema: {
+        starting_at: z.string().describe(`Range start, inclusive. ${TIME_HELP}`),
+        ending_at: z.string().describe(`Range end, inclusive. ${TIME_HELP}`),
+        statuses: z.array(z.enum(['scheduled', 'in_progress', 'completed'])).min(1),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+    },
+    wrap((a) => hcp.post('/jobs/lock', a)),
+  );
+
+  server.registerTool(
+    'convert_lead',
+    {
+      title: 'Convert lead to job or estimate',
+      description: 'Convert a lead (IDs via hcp_get "/leads") into a job or an estimate. Returns the new job_id or estimate_id.',
+      inputSchema: { lead_id: id('Lead'), to: z.enum(['job', 'estimate']) },
+      annotations: WRITE,
+    },
+    wrap(({ lead_id, to }) => hcp.post(`/leads/${encodeURIComponent(lead_id)}/convert`, { type: to })),
   );
 
   // ===== Estimates =====
@@ -635,6 +910,28 @@ export function buildServer(hcp: HcpClient): McpServer {
   );
 
   server.registerTool(
+    'create_job_type',
+    {
+      title: 'Create job type',
+      description: 'Create a new company job type (e.g. "AC Tune-Up").',
+      inputSchema: { name: z.string().min(1) },
+      annotations: WRITE,
+    },
+    wrap(({ name }) => hcp.post('/job_fields/job_types', { name })),
+  );
+
+  server.registerTool(
+    'rename_job_type',
+    {
+      title: 'Rename job type',
+      description: 'Rename an existing job type.',
+      inputSchema: { job_type_id: id('Job type'), name: z.string().min(1) },
+      annotations: UPDATE,
+    },
+    wrap(({ job_type_id, name }) => hcp.put(`/job_fields/job_types/${encodeURIComponent(job_type_id)}`, { name })),
+  );
+
+  server.registerTool(
     'list_price_forms',
     {
       title: 'List price forms (templates)',
@@ -738,6 +1035,17 @@ export function buildServer(hcp: HcpClient): McpServer {
       annotations: READ,
     },
     wrap((a) => hcp.get('/tags', { ...a, page_size: a.page_size ?? 100 })),
+  );
+
+  server.registerTool(
+    'create_tag',
+    {
+      title: 'Create tag',
+      description: 'Create a new company tag (then add it to a job with add_job_tag). Check list_tags first to avoid duplicates.',
+      inputSchema: { name: z.string().min(1) },
+      annotations: WRITE,
+    },
+    wrap(({ name }) => hcp.post('/tags', { name })),
   );
 
   server.registerTool(
