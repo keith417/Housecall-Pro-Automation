@@ -628,7 +628,9 @@ export function buildServer(hcp: HcpClient): McpServer {
     'add_job_link',
     {
       title: 'Add job link',
-      description: 'Attach a titled web link to a job (e.g. a photo album, permit, warranty registration or equipment manual).',
+      description:
+        'Attach a titled web link to a job (e.g. a photo album, permit or equipment manual). Housecall Pro only allows this for ' +
+        'application/OAuth keys: with a company API key it returns 401 "Application not found". If so, add the link as a job note instead.',
       inputSchema: {
         job_id: id('Job'),
         title: z.string().min(1),
@@ -678,7 +680,7 @@ export function buildServer(hcp: HcpClient): McpServer {
     {
       title: 'List job checklists',
       description:
-        'List the checklists on one or more jobs. Note: Housecall Pro documents this endpoint for application/OAuth keys; a company API key may be refused.',
+        'List the checklists on one or more jobs.',
       inputSchema: { job_ids: z.array(z.string()).min(1), page, per_page: pageSize },
       annotations: READ,
     },

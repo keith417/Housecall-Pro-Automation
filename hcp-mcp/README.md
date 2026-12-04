@@ -37,8 +37,8 @@ If Housecall Pro adds a templates endpoint, it can be added to `src/tools.ts`.
 - Jobs with several appointments are rescheduled with `update_job_appointment`, not `schedule_job`.
 - `bulk_update_job_line_items` **removes** line items not in the list unless `append` is true.
 - The public API has no endpoint to edit a job's description/fields after creation or to delete a job.
-- `lock_job`, `lock_jobs_in_range` and `list_job_checklists` are documented for application/OAuth keys; with a
-  company API key Housecall Pro may refuse them.
+- `add_job_link` is refused with a company API key (401 "Application not found"; tested). `lock_job` and
+  `lock_jobs_in_range` are documented as application/OAuth-key only too. `list_job_checklists` works with a company key.
 - `add_job_attachment` takes base64 content or a public https URL (max 20 MB).
 
 ## Secrets
