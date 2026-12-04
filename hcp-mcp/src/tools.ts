@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { HcpClient, HcpError, compact } from './hcp';
+import { type Group, isServed } from './groups';
 
 // ---------- shared schemas ----------
 
@@ -127,7 +128,8 @@ async function loadFile(f: { content_base64?: string; source_url?: string; conte
 
 // ---------- server ----------
 
-export function buildServer(hcp: HcpClient): McpServer {
+/** Build the MCP server. `groups` limits which tools are registered (undefined = all). */
+export function buildServer(hcp: HcpClient, groups?: Set<Group>): McpServer {
   const server = new McpServer(
     { name: 'housecall-pro', version: '1.0.0' },
     {
@@ -142,6 +144,11 @@ export function buildServer(hcp: HcpClient): McpServer {
         'Always include a UTC offset on times. Confirm with the user before creating, scheduling, changing, deleting or locking records.',
     },
   );
+
+  // Register only the tools in this deployment's groups (see src/groups.ts).
+  const register = server.registerTool.bind(server) as (name: string, ...rest: unknown[]) => unknown;
+  (server as unknown as { registerTool: typeof register }).registerTool = (name, ...rest) =>
+    isServed(name, groups) ? register(name, ...rest) : undefined;
 
   // ===== Customers =====
 

@@ -3,6 +3,7 @@ import type { OAuthHelpers, ConsentDescription } from '@cloudflare/workers-oauth
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { HcpClient } from './hcp';
 import { buildServer } from './tools';
+import { parseGroups } from './groups';
 
 export interface Env {
   OAUTH_KV: KVNamespace;
@@ -12,6 +13,8 @@ export interface Env {
   OWNER_PASSWORD: string;
   /** Comma-separated hostnames allowed as OAuth redirect targets. */
   ALLOWED_REDIRECT_HOSTS?: string;
+  /** Comma-separated tool groups this connector serves (see src/groups.ts). Unset = all tools. */
+  TOOL_GROUPS?: string;
 }
 
 const OWNER_ID = 'owner';
@@ -30,7 +33,7 @@ const mcpHandler = {
       // Stateless server: no standalone SSE stream / sessions.
       return new Response('Method Not Allowed', { status: 405, headers: { Allow: 'POST' } });
     }
-    const server = buildServer(new HcpClient(env.HCP_API_KEY));
+    const server = buildServer(new HcpClient(env.HCP_API_KEY), parseGroups(env.TOOL_GROUPS));
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,
